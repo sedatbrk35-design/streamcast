@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StreamCast — Online Yayın</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;600;800&display=swap');
+
+  :root {
+    --bg: #0a0a0a;
+    --surface: #111111;
+    --border: #1e1e1e;
+    --accent: #00ff88;
+    --accent2: #0088ff;
+    --danger: #ff3355;
+    --text: #e8e8e8;
+    --muted: #555;
+    --card: #141414;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── FULLSCREEN (logo yok, kontroller kaybolur) ── */
+  #fullscreenViewer {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: #000;
+    z-index: 9999;
+    cursor: none;
+  }
+  #fullscreenViewer video {
+    width: 100%; height: 100%;
+    object-fit: contain;
+  }
+  #fullscreenViewer.show-cursor { cursor: default; }
+  #fsControls {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    padding: 20px 32px;
+    background: linear-gradient(transparent, rgba(0,0,0,0.85));
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  #fullscreenViewer.show-cursor #fsControls { opacity: 1; }
+  #fsExitBtn {
+    margin-left: auto;
+    background: rgba(255,255,255,0.1);
+    border: none;
+    color: #fff;
+    padding: 8px 18px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+  }
+  #fsExitBtn:hover { background: rgba(255,255,255,0.22); }
+  #fsVolIcon { font-size: 16px; }
+  #fsVolSlider {
+    flex: 1; max-width: 160px;
+    -webkit-appearance: none;
+    height: 4px;
+    background: rgba(255,255,255,0.2);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+  #fsVolSlider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+  }
+
+  /* ── HEADER ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 40px;
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0;
+    background: var(--bg);
+    z-index: 100;
+  }
+  .logo {
+    font-weight: 800; font-size: 20px;
+    letter-spacing: -0.02em;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .logo-dot {
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+    animation: blink 2s infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.7)} }
+  .badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    letter-spacing: .1em;
+  }
+
+  /* ── PAGES ── */
+  .page { display: none; }
+  .page.active { display: block; }
+
+  /* ── HOME ── */
+  #homePage {
+    max-width: 520px;
+    margin: 72px auto;
+    padding: 0 24px;
+  }
+  .home-title {
+    font-size: 46px; font-weight: 800;
+    line-height: 1.05; letter-spacing: -0.03em;
+    margin-bottom: 14px;
+  }
+  .home-title span { color: var(--accent); }
+  .home-sub {
+    color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px; margin-bottom: 44px; line-height: 1.75;
+  }
+  .action-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .action-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 28px 22px;
+    cursor: pointer;
+    transition: all .2s;
+  }
+  .action-card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 8px 32px rgba(0,255,136,.08); }
+  .action-card.blue:hover { border-color: var(--accent2); box-shadow: 0 8px 32px rgba(0,136,255,.08); }
+  .card-icon { font-size: 26px; margin-bottom: 10px; }
+  .card-title { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  .card-desc { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted); line-height: 1.6; }
+
+  /* ── SHARED ── */
+  .wrap {
+    max-width: 840px;
+    margin: 0 auto;
+    padding: 36px 24px;
+  }
+  .page-header {
+    display: flex; align-items: center; gap: 14px;
+    margin-bottom: 32px;
+  }
+  .back-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    width: 34px; height: 34px;
+    border-radius: 8px; cursor: pointer;
+    font-size: 16px; transition: all .2s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .back-btn:hover { border-color: var(--text); color: var(--text); }
+  .page-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px;
+  }
+  .panel-title {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: .12em;
+    color: var(--muted); margin-bottom: 14px;
+    text-transform: uppercase;
+  }
+
+  label {
+    display: block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; color: var(--muted);
+    margin-bottom: 5px; letter-spacing: .06em;
+  }
+  input[type="text"], input[type="password"], select {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 13px;
+    border-radius: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    outline: none;
+    transition: border-color .2s;
+    margin-bottom: 12px;
+    appearance: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  select { cursor: pointer; }
+  select option { background: var(--surface); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 22px; border-radius: 8px; border: none; cursor: pointer;
+    font-family: 'Syne', sans-serif; font-weight: 600; font-size: 14px;
+    transition: all .2s; width: 100%;
+  }
+  .btn-primary { background: var(--accent); color: #000; }
+  .btn-primary:hover { background: #00e07a; box-shadow: 0 4px 20px rgba(0,255,136,.3); }
+  .btn-secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-danger:hover { background: #e02244; }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+  .mt { margin-top: 10px; }
+
+  /* Preview */
+  .preview-wrap {
+    position: relative; background: #000;
+    border-radius: 8px; overflow: hidden;
+    aspect-ratio: 16/9; margin-bottom: 12px;
+    border: 1px solid var(--border);
+  }
+  .preview-wrap video { width: 100%; height: 100%; object-fit: contain; }
+  .preview-overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 8px; color: var(--muted);
+    font-family: 'JetBrains Mono', monospace; font-size: 12px;
+  }
+  .overlay-icon { font-size: 32px; opacity: .3; }
+
+  /* Status */
+  .status-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 13px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px; margin-bottom: 12px;
+  }
+  .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%; background: var(--muted);
+    flex-shrink: 0;
+  }
+  .dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: blink 1.4s infinite; }
+  .dot.connecting { background: orange; animation: blink 1s infinite; }
+  .status-text { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--muted); }
+  .vcnt { margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--muted); }
+
+  /* Link box */
+  .link-row {
+    display: flex; gap: 8px; margin-bottom: 10px;
+  }
+  .link-row input { flex: 1; margin: 0; font-size: 11px; color: var(--accent); border-color: rgba(0,255,136,.25); }
+  .copy-btn {
+    background: none; border: 1px solid var(--border); color: var(--muted);
+    padding: 0 13px; border-radius: 8px; cursor: pointer;
+    font-size: 15px; transition: all .2s; white-space: nowrap;
+  }
+  .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ── VIEWER ── */
+  #viewerPage .wrap { max-width: 940px; }
+  .viewer-main {
+    position: relative; background: #000;
+    border-radius: 12px; overflow: hidden;
+    aspect-ratio: 16/9;
+    border: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  #viewerVideo { width: 100%; height: 100%; object-fit: contain; display:block; }
+  .waiting-screen {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    color: var(--muted);
+  }
+  .spinner {
+    width: 34px; height: 34px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .viewer-controls {
+    display: flex; align-items: center; gap: 14px;
+    padding: 12px 18px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .vol-row { display: flex; align-items: center; gap: 10px; flex: 1; }
+  input[type="range"] {
+    -webkit-appearance: none;
+    height: 4px; background: var(--border);
+    border-radius: 2px; outline: none;
+    flex: 1; cursor: pointer; margin: 0; width: auto;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px; height: 14px;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+    box-shadow: 0 0 6px rgba(0,255,136,.5);
+  }
+  .qsel {
+    background: var(--bg); border: 1px solid var(--border);
+    color: var(--text); padding: 6px 10px; border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace; font-size: 12px;
+    outline: none; cursor: pointer; appearance: none;
+    margin: 0; width: auto;
+  }
+  .fs-btn {
+    background: none; border: 1px solid var(--border);
+    color: var(--muted); padding: 7px 12px;
+    border-radius: 6px; cursor: pointer; font-size: 16px; transition: all .2s;
+  }
+  .fs-btn:hover { border-color: var(--accent2); color: var(--accent2); }
+
+  /* ── JOIN ── */
+  #joinPage { max-width: 400px; margin: 72px auto; padding: 0 24px; }
+  .join-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 16px; padding: 36px; text-align: center;
+  }
+  .join-icon { font-size: 44px; margin-bottom: 16px; }
+  .join-title { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+  .join-sub {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; color: var(--muted);
+    margin-bottom: 28px; line-height: 1.75;
+  }
+
+  /* ── TOAST ── */
+  #toast {
+    position: fixed; bottom: 28px; left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); padding: 11px 22px;
+    border-radius: 10px;
+    font-family: 'JetBrains Mono', monospace; font-size: 13px;
+    opacity: 0; pointer-events: none;
+    transition: all .3s; z-index: 10000; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media(max-width:600px) {
+    .grid2 { grid-template-columns:1fr; }
+    .action-cards { grid-template-columns:1fr; }
+    .home-title { font-size:34px; }
+    header { padding:14px 18px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── FULLSCREEN (tamamen temiz, logo yok) ── -->
+<div id="fullscreenViewer">
+  <video id="fsVideo" autoplay playsinline></video>
+  <div id="fsControls">
+    <span id="fsVolIcon">🔊</span>
+    <input type="range" id="fsVolSlider" min="0" max="1" step="0.01" value="1">
+    <button id="fsExitBtn">✕ Çıkış</button>
+  </div>
+</div>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo"><div class="logo-dot"></div>StreamCast</div>
+  <div class="badge">ONLINE · WebRTC</div>
+</header>
+
+<!-- ── HOME ── -->
+<div id="homePage" class="page active">
+  <div class="home-title">Gerçek zamanlı<br><span>ekran paylaşımı.</span></div>
+  <p class="home-sub">İnternetin her yerinden bağlan. İndirme yok.<br>Sadece Chrome yeter.</p>
+  <div class="action-cards">
+    <div class="action-card" onclick="showPage('broadcaster')">
+      <div class="card-icon">📡</div>
+      <div class="card-title">Yayın Başlat</div>
+      <div class="card-desc">Oda kur, parola oluştur, ekranı paylaş</div>
+    </div>
+    <div class="action-card blue" onclick="showPage('join')">
+      <div class="card-icon">👁️</div>
+      <div class="card-title">Yayına Katıl</div>
+      <div class="card-desc">Link ve parola ile internetten izle</div>
+    </div>
+  </div>
+</div>
+
+<!-- ── BROADCASTER ── -->
+<div id="broadcasterPage" class="page">
+  <div class="wrap">
+    <div class="page-header">
+      <button class="back-btn" onclick="stopBroadcast();showPage('home')">←</button>
+      <div class="page-title">Yayın Başlat</div>
+    </div>
+    <div class="grid2">
+      <!-- Sol: Ayarlar -->
+      <div class="panel">
+        <div class="panel-title">⚙️ Oda Ayarları</div>
+        <label>Oda Adı</label>
+        <input type="text" id="roomName" placeholder="örn: Oyun Yayını">
+        <label>Parola</label>
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <input type="text" id="roomPassword" placeholder="parola" style="margin:0;flex:1">
+          <button onclick="genPw()" class="copy-btn" title="Otomatik üret">🎲</button>
+        </div>
+        <label>Kalite</label>
+        <select id="squality">
+          <option value="1080">1080p — Ultra</option>
+          <option value="720" selected>720p — Yüksek</option>
+          <option value="480">480p — Orta</option>
+          <option value="360">360p — Düşük</option>
+        </select>
+        <label>Kare Hızı</label>
+        <select id="sfps">
+          <option value="60">60 FPS (oyun)</option>
+          <option value="30" selected>30 FPS (standart)</option>
+          <option value="24">24 FPS (film)</option>
+        </select>
+        <button class="btn btn-primary mt" id="startBtn" onclick="startBroadcast()">⚡ Yayını Başlat</button>
+      </div>
+
+      <!-- Sağ: Önizleme + Link -->
+      <div class="panel">
+        <div class="panel-title">📺 Önizleme</div>
+        <div class="preview-wrap">
+          <video id="previewVideo" autoplay muted playsinline style="display:none"></video>
+          <div class="preview-overlay" id="previewOverlay">
+            <span class="overlay-icon">🖥️</span>
+            <span>Önizleme burada görünecek</span>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <div class="dot" id="bDot"></div>
+          <span class="status-text" id="bStatus">Hazır değil</span>
+          <span class="vcnt" id="vcnt"></span>
+        </div>
+
+        <div id="linkSection" style="display:none">
+          <div class="panel-title" style="margin-top:6px">🔗 İzleyici Linki</div>
+          <div class="link-row">
+            <input type="text" id="shareLink" readonly>
+            <button class="copy-btn" onclick="cp('shareLink','Link kopyalandı!')">📋</button>
+          </div>
+          <div class="link-row">
+            <input type="text" id="sharePw" readonly>
+            <button class="copy-btn" onclick="cp('sharePw','Parola kopyalandı!')">🔑</button>
+          </div>
+          <button class="btn btn-danger mt" onclick="stopBroadcast()">⏹ Yayını Durdur</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── JOIN ── -->
+<div id="joinPage" class="page">
+  <div class="join-card">
+    <div class="join-icon">📡</div>
+    <div class="join-title">Yayına Katıl</div>
+    <p class="join-sub">Sana gönderilen linke tıkla ya da<br>oda kodunu ve parolayı gir.</p>
+    <label>Oda Kodu</label>
+    <input type="text" id="joinId" placeholder="örn: XKQR82">
+    <label>Parola</label>
+    <input type="password" id="joinPw" placeholder="••••••">
+    <button class="btn btn-primary mt" onclick="joinRoom()">▶ İzlemeye Başla</button>
+    <button class="btn btn-secondary mt" onclick="showPage('home')">← Geri</button>
+  </div>
+</div>
+
+<!-- ── VIEWER ── -->
+<div id="viewerPage" class="page">
+  <div class="wrap">
+    <div class="page-header">
+      <button class="back-btn" onclick="leaveRoom()">←</button>
+      <div class="page-title" id="viewerTitle">Yayın İzleniyor</div>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+        <div class="dot live" id="vDot"></div>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--accent)" id="vStatus">BAĞLANIYOR</span>
+      </div>
+    </div>
+
+    <div class="viewer-main">
+      <video id="viewerVideo" autoplay playsinline></video>
+      <div class="waiting-screen" id="waitingScreen">
+        <div class="spinner"></div>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:13px">Yayın bekleniyor...</span>
+      </div>
+    </div>
+
+    <div class="viewer-controls">
+      <div class="vol-row">
+        <span id="volIcon">🔊</span>
+        <input type="range" id="volSlider" min="0" max="1" step="0.01" value="1">
+      </div>
+      <select class="qsel" id="vQuality" onchange="changeQuality()">
+        <option value="auto" selected>Otomatik</option>
+        <option value="high">Yüksek</option>
+        <option value="medium">Orta</option>
+        <option value="low">Düşük</option>
+      </select>
+      <button class="fs-btn" onclick="enterFS()" title="Tam Ekran (F)">⛶</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════
+let activePage = 'home';
+let peer = null;           // PeerJS instance
+let localStream = null;
+let activeConns = [];      // broadcaster: MediaConnections to viewers
+let viewerCall = null;     // viewer: MediaConnection
+let myRoomId = null;
+let myPassword = null;
+let viewerCount = 0;
+let cursorTimer = null;
+
+// ═══════════════════════════════════════════
+// NAVIGATION
+// ═══════════════════════════════════════════
+function showPage(name) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  const el = document.getElementById(name + 'Page');
+  if (el) el.classList.add('active');
+  activePage = name;
+}
+
+// ═══════════════════════════════════════════
+// UTILS
+// ═══════════════════════════════════════════
+function rnd(n=8){ return Math.random().toString(36).substr(2,n).toUpperCase(); }
+
+function genPw() {
+  const w=['Nova','Flux','Echo','Storm','Apex','Neon','Void','Blaze','Raven','Cyan'];
+  document.getElementById('roomPassword').value = w[~~(Math.random()*w.length)] + ~~(100+Math.random()*900);
+}
+
+function toast(msg, d=2600) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._t);
+  t._t = setTimeout(()=>t.classList.remove('show'), d);
+}
+
+function cp(id, msg) {
+  const val = document.getElementById(id).value;
+  navigator.clipboard.writeText(val).then(()=>toast('✅ '+msg));
+}
+
+// ═══════════════════════════════════════════
+// BROADCASTER
+// ═══════════════════════════════════════════
+async function startBroadcast() {
+  const name = document.getElementById('roomName').value.trim() || 'Yayın';
+  const pw   = document.getElementById('roomPassword').value.trim();
+  if (!pw) { toast('⚠️ Parola giriniz'); return; }
+
+  const qMap = { '1080':{w:1920,h:1080}, '720':{w:1280,h:720}, '480':{w:854,h:480}, '360':{w:640,h:360} };
+  const q = qMap[document.getElementById('squality').value];
+  const fps = +document.getElementById('sfps').value;
+
+  try {
+    localStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { width:q.w, height:q.h, frameRate:fps, cursor:'always' },
+      audio: { echoCancellation:false, noiseSuppression:false, sampleRate:44100 }
+    });
+  } catch(e) { toast('❌ Ekran erişimi reddedildi'); return; }
+
+  document.getElementById('startBtn').disabled = true;
+
+  // Preview
+  const pv = document.getElementById('previewVideo');
+  pv.srcObject = localStream;
+  pv.style.display = 'block';
+  document.getElementById('previewOverlay').style.display = 'none';
+
+  // Create PeerJS peer with random ID
+  myRoomId = rnd(6);
+  myPassword = pw;
+
+  // Status: connecting to PeerJS server
+  setBStatus('connecting', 'PeerJS sunucusuna bağlanıyor...');
+
+  peer = new Peer(myRoomId, {
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ]
+    }
+  });
+
+  peer.on('open', (id) => {
+    setBStatus('live', 'CANLI — ' + name);
+    document.getElementById('vcnt').textContent = '0 izleyici';
+
+    const link = window.location.href.split('?')[0] + '?room=' + id + '&name=' + encodeURIComponent(name);
+    document.getElementById('shareLink').value = link;
+    document.getElementById('sharePw').value = pw;
+    document.getElementById('linkSection').style.display = 'block';
+
+    toast('🎉 Yayın başladı! Link hazır.');
+  });
+
+  peer.on('error', (err) => {
+    toast('❌ Bağlantı hatası: ' + err.type);
+    setBStatus('off', 'Hata');
+  });
+
+  // Handle incoming viewer calls
+  peer.on('call', (call) => {
+    // metadata contains password attempt
+    if (call.metadata?.password !== myPassword) {
+      call.close();
+      return;
+    }
+    call.answer(localStream);
+    activeConns.push(call);
+    viewerCount++;
+    updateVCnt();
+
+    call.on('close', () => {
+      activeConns = activeConns.filter(c=>c!==call);
+      viewerCount = Math.max(0, viewerCount-1);
+      updateVCnt();
+    });
+    call.on('error', () => {
+      activeConns = activeConns.filter(c=>c!==call);
+      viewerCount = Math.max(0, viewerCount-1);
+      updateVCnt();
+    });
+
+    toast('👤 Yeni izleyici bağlandı (' + viewerCount + ')');
+  });
+
+  // Stream end
+  localStream.getVideoTracks()[0].addEventListener('ended', () => stopBroadcast());
+}
+
+function stopBroadcast() {
+  if (localStream) { localStream.getTracks().forEach(t=>t.stop()); localStream=null; }
+  activeConns.forEach(c=>c.close());
+  activeConns=[];
+  if (peer) { peer.destroy(); peer=null; }
+  document.getElementById('previewVideo').srcObject=null;
+  document.getElementById('previewVideo').style.display='none';
+  document.getElementById('previewOverlay').style.display='flex';
+  document.getElementById('linkSection').style.display='none';
+  document.getElementById('startBtn').disabled=false;
+  setBStatus('off','Durduruldu');
+  document.getElementById('vcnt').textContent='';
+  myRoomId=null;
+  toast('⏹ Yayın durduruldu');
+}
+
+function updateVCnt() {
+  document.getElementById('vcnt').textContent = viewerCount + ' izleyici';
+}
+
+function setBStatus(state, msg) {
+  const dot = document.getElementById('bDot');
+  const txt = document.getElementById('bStatus');
+  dot.className = 'dot' + (state==='live'?' live':state==='connecting'?' connecting':'');
+  txt.textContent = msg;
+}
+
+// ═══════════════════════════════════════════
+// VIEWER
+// ═══════════════════════════════════════════
+function joinRoom() {
+  const rid = document.getElementById('joinId').value.trim().toUpperCase();
+  const pw  = document.getElementById('joinPw').value.trim();
+  if (!rid||!pw) { toast('⚠️ Oda kodu ve parola giriniz'); return; }
+  connectToRoom(rid, pw);
+}
+
+function connectToRoom(rid, pw, roomName) {
+  showPage('viewer');
+  if (roomName) document.getElementById('viewerTitle').textContent = roomName + ' — İzleniyor';
+
+  document.getElementById('waitingScreen').style.display='flex';
+  document.getElementById('viewerVideo').srcObject=null;
+
+  setVStatus('Bağlanıyor...');
+
+  // Create viewer peer with random ID
+  peer = new Peer(rnd(10), {
+    config: {
+      iceServers: [
+        { urls:'stun:stun.l.google.com:19302' },
+        { urls:'stun:stun1.l.google.com:19302' }
+      ]
+    }
+  });
+
+  peer.on('open', () => {
+    setVStatus('Yayıncıya bağlanıyor...');
+    const call = peer.call(rid, null, { metadata: { password: pw } });
+
+    if (!call) { toast('❌ Yayıncıya ulaşılamadı'); return; }
+    viewerCall = call;
+
+    call.on('stream', (remoteStream) => {
+      document.getElementById('waitingScreen').style.display='none';
+      const vid = document.getElementById('viewerVideo');
+      vid.srcObject = remoteStream;
+      document.getElementById('fsVideo').srcObject = remoteStream;
+      setVStatus('CANLI');
+      toast('✅ Yayına bağlandı!');
+    });
+
+    call.on('close', () => { setVStatus('Yayın bitti'); toast('📴 Yayın sona erdi'); });
+    call.on('error', () => { setVStatus('Hata'); toast('❌ Bağlantı hatası'); });
+  });
+
+  peer.on('error', (err) => {
+    if (err.type === 'peer-unavailable') {
+      toast('❌ Oda bulunamadı veya yayın bitmis');
+      setVStatus('Bulunamadı');
+    } else {
+      toast('❌ ' + err.type);
+    }
+  });
+
+  // Volume
+  const volSlider = document.getElementById('volSlider');
+  const vid = document.getElementById('viewerVideo');
+  volSlider.oninput = () => {
+    vid.volume = volSlider.value;
+    document.getElementById('fsVideo').volume = volSlider.value;
+    document.getElementById('volIcon').textContent = volSlider.value==0?'🔇':volSlider.value<.5?'🔉':'🔊';
+    document.getElementById('fsVolSlider').value = volSlider.value;
+  };
+  document.getElementById('fsVolSlider').oninput = (e) => {
+    vid.volume = e.target.value;
+    document.getElementById('fsVideo').volume = e.target.value;
+    volSlider.value = e.target.value;
+    document.getElementById('volIcon').textContent = e.target.value==0?'🔇':e.target.value<.5?'🔉':'🔊';
+  };
+}
+
+function leaveRoom() {
+  if (viewerCall) { viewerCall.close(); viewerCall=null; }
+  if (peer) { peer.destroy(); peer=null; }
+  document.getElementById('viewerVideo').srcObject=null;
+  document.getElementById('fsVideo').srcObject=null;
+  document.getElementById('waitingScreen').style.display='flex';
+  showPage('home');
+}
+
+function setVStatus(msg) {
+  const dot = document.getElementById('vDot');
+  const txt = document.getElementById('vStatus');
+  dot.className = 'dot' + (msg==='CANLI'?' live':' connecting');
+  txt.textContent = msg;
+}
+
+function changeQuality() {
+  // WebRTC doesn't allow dynamic quality switching client-side easily,
+  // but we can hint via video element size
+  const q = document.getElementById('vQuality').value;
+  const vid = document.getElementById('viewerVideo');
+  if (q==='low') { vid.style.imageRendering='pixelated'; }
+  else { vid.style.imageRendering='auto'; }
+}
+
+// ═══════════════════════════════════════════
+// FULLSCREEN (logosu yok, imzası yok)
+// ═══════════════════════════════════════════
+function enterFS() {
+  const fs = document.getElementById('fullscreenViewer');
+  const src = document.getElementById('viewerVideo').srcObject;
+  if (src) document.getElementById('fsVideo').srcObject = src;
+  fs.style.display = 'block';
+  fs.addEventListener('mousemove', onFSMove);
+  onFSMove();
+  try { fs.requestFullscreen(); } catch(e){}
+}
+
+function onFSMove() {
+  const fs = document.getElementById('fullscreenViewer');
+  fs.classList.add('show-cursor');
+  clearTimeout(cursorTimer);
+  cursorTimer = setTimeout(()=>fs.classList.remove('show-cursor'), 2500);
+}
+
+document.getElementById('fsExitBtn').onclick = exitFS;
+function exitFS() {
+  const fs = document.getElementById('fullscreenViewer');
+  fs.style.display='none';
+  fs.removeEventListener('mousemove', onFSMove);
+  try { document.exitFullscreen(); } catch(e){}
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape') exitFS();
+  if ((e.key==='f'||e.key==='F') && activePage==='viewer') enterFS();
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) exitFS();
+});
+
+// ═══════════════════════════════════════════
+// AUTO JOIN FROM URL PARAMS
+// ═══════════════════════════════════════════
+window.addEventListener('load', () => {
+  const p = new URLSearchParams(window.location.search);
+  const room = p.get('room');
+  const name = p.get('name');
+  if (room) {
+    showPage('join');
+    document.getElementById('joinId').value = room;
+    document.getElementById('viewerTitle').textContent = (name ? decodeURIComponent(name) : 'Yayın') + ' — İzleniyor';
+    toast('🔗 Oda kodu dolduruldu, parolayı gir');
+  }
+});
+</script>
+</body>
+</html>
